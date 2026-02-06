@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>切水果游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f5f5f5;
+            font-family: "Arial", sans-serif;
+            overflow: hidden;
+        }
+        .game-panel {
+            width: 800px;
+            display: flex;
+            justify-content: space-between;
+            padding: 10px 0;
+            font-size: 24px;
+            color: #333;
+        }
+        #gameCanvas {
+            border: 2px solid #333;
+            background-color: #1a1a1a;
+            cursor: crosshair;
+        }
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            color: #ff3333;
+            background-color: rgba(255, 255, 255, 0.9);
+            padding: 30px 60px;
+            border-radius: 10px;
+            display: none;
+            text-align: center;
+        }
+        .game-over p {
+            margin-top: 20px;
+            font-size: 20px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-panel">
+        <div>得分: <span id="score">0</span></div>
+        <div>生命值: <span id="life">3</span></div>
+    </div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div class="game-over" id="gameOver">
+        游戏结束！<br>
+        <p>最终得分: <span id="finalScore">0</span><br>按空格键重新开始</p>
+    </div>
+
+    <script>
+        // 获取画布和上下文
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const lifeElement = document.getElementById('life');
+        const gameOverElement = document.getElementById('gameOver');
+        const finalScoreElement = document.getElementById('finalScore');
+
+        // 游戏配置
+        let score = 0;          // 得分
+        let life = 3;           // 生命值
+        let fruits = [];        // 水果数组
+        let cuts = [];          // 切割轨迹数组
+        let gameRunning = true; // 游戏是否运行
+        let gameInterval;       // 游戏主定时器
+        let isMouseDown = false;// 鼠标是否按下（切割状态）
+
+        // 水果类型配置（颜色、大小）
+        const fruitTypes = [
+            { color: '#e74c3c', size: 40, name: '苹果' },    // 红色苹果
+            { color: '#f39c12', size: 35, name: '橙子' },    // 橙色橙子
+            { color: '#f1c40f', size: 30, name: '香蕉' },    // 黄色香蕉
+            { color: '#2ecc71', size: 38, name: '猕猴桃' },  // 绿色猕猴桃
+            { color: '#9b59b6', size: 36, name: '葡萄' }     // 紫色葡萄
+        ];
+
+        // 初始化游戏
+        function initGame() {
+            // 重置游戏状态
+            score = 0;
+            life = 3;
+            fruits = [];
+            cuts = [];
+            gameRunning = true;
+            
+            // 更新UI
+            scoreElement.textContent = score;
+            lifeElement.textContent = life;
+            gameOverElement.style.display = 'none';
+            
+            // 清除之前的定时器
+            if (gameInterval) clearInterval(gameInterval);
+            
+            // 启动游戏循环（60帧/秒）
+            gameInterval = setInterval(gameLoop, 1000 / 60);
+            
+            // 定时生成水果（1秒生成1个）
+            setInterval(() => {
+                if (gameRunning) generateFruit();
+            }, 1000);
+        }
+
+        // 生成随机水果
+        function generateFruit() {
+            // 随机选择水果类型
+            const type = fruitTypes[Math.floor(Math.random() * fruitTypes.length)];
+            
+            // 随机初始位置（左右两侧）和速度
+            const x = Math.random() * canvas.width * 0.8 + canvas.width * 0.1; // 画布中间80%区域
+            const y = canvas.height; // 从底部开始
+            const vx = (Math.random() - 0.5) * 8; // 水平速度（-4 ~ 4）
+            const vy = -Math.random() * 15 - 10;  // 垂直速度（向上）
+            const ay = 0.5; // 重力加速度
+            
+            // 添加到水果数组
+            fruits.push({
+                x, y, vx, vy, ay,
+                size: type.size,
+                color: type.color,
+                name: type.name,
+                isCut: false, // 是否被切割
+                alpha: 1      // 透明度（用于消失效果）
+            });
+        }
+
+        // 游戏主循环（更新+绘制）
+        function gameLoop() {
+            if (!gameRunning) return;
+            
+            // 1. 清空画布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 2. 更新水果状态
+            updateFruits();
+            
+            // 3. 绘制水果
+            drawFruits();
+            
+            // 4. 绘制切割轨迹
+            drawCuts();
+            
+            // 5. 清理无效元素
+            cleanUp();
+        }
+
+        // 更新水果位置和状态
+        function updateFruits() {
+            for (let i = 0; i < fruits.length; i++) {
+                const fruit = fruits[i];
+                
+                // 已切割的水果：透明度降低，准备移除
+                if (fruit.isCut) {
+                    fruit.alpha -= 0.05;
+                    continue;
+                }
+                
+                // 未切割的水果：计算抛物线运动
+                fruit.x += fruit.vx;
+                fruit.y += fruit.vy;
+                fruit.vy += fruit.ay; // 应用重力
+                
+                // 水果掉落出画布：扣生命值
+                if (fruit.y > canvas.height + fruit.size) {
+                    life--;
+                    lifeElement.textContent = life;
+                    fruits.splice(i, 1);
+                    i--; // 修正索引
+                    
+                    // 生命值为0，游戏结束
+                    if (life <= 0) {
+                        gameOver();
+                    }
+                }
+            }
+        }
+
+        // 绘制水果
+        function drawFruits() {
+            for (const fruit of fruits) {
+                // 透明度为0则不绘制
+                if (fruit.alpha <= 0) continue;
+                
+                ctx.save();
+                ctx.globalAlpha = fruit.alpha;
+                
+                // 绘制水果（圆形）
+                ctx.beginPath();
+                ctx.arc(fruit.x, fruit.y, fruit.size, 0, Math.PI * 2);
+                ctx.fillStyle = fruit.color;
+                ctx.fill();
+                
+                // 绘制水果高光（模拟3D效果）
+                ctx.beginPath();
+                ctx.arc(fruit.x - fruit.size/3, fruit.y - fruit.size/3, fruit.size/4, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255,255,255,0.5)';
+                ctx.fill();
+                
+                // 绘制切割标记（如果被切割）
+                if (fruit.isCut) {
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(fruit.x - fruit.size, fruit.y);
+                    ctx.lineTo(fruit.x + fruit.size, fruit.y);
+                    ctx.stroke();
+                }
+                
+                ctx.restore();
+            }
+        }
+
+        // 绘制切割轨迹
+        function drawCuts() {
+            // 更新轨迹透明度
+            for (let i = 0; i < cuts.length; i++) {
+                cuts[i].alpha -= 0.02;
+                if (cuts[i].alpha <= 0) {
+                    cuts.splice(i, 1);
+                    i--;
+                }
+            }
+            
+            // 绘制轨迹
+            for (const cut of cuts) {
+                ctx.save();
+                ctx.globalAlpha = cut.alpha;
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 5;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(cut.startX, cut.startY);
+                ctx.lineTo(cut.endX, cut.endY);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // 清理无效元素（透明度为0的水果/轨迹）
+        function cleanUp() {
+            fruits = fruits.filter(fruit => fruit.alpha > 0);
+            cuts = cuts.filter(cut => cut.alpha > 0);
+        }
+
+        // 检测切割（判断线段与圆是否相交）
+        function checkCut(startX, startY, endX, endY) {
+            for (const fruit of fruits) {
+                if (fruit.isCut) continue;
+                
+                // 线段与圆相交算法
+                const dx = endX - startX;
+                const dy = endY - startY;
+                const a = dx * dx + dy * dy;
+                const b = 2 * (dx * (startX - fruit.x) + dy * (startY - fruit.y));
+                const c = (startX - fruit.x) **2 + (startY - fruit.y)** 2 - fruit.size * fruit.size;
+                const discriminant = b * b - 4 * a * c;
+                
+                // 相交则标记为切割，加分
+                if (discriminant >= 0) {
+                    fruit.isCut = true;
+                    score += 10;
+                    scoreElement.textContent = score;
+                }
+            }
+        }
+
+        // 游戏结束
+        function gameOver() {
+            gameRunning = false;
+            clearInterval(gameInterval);
+            finalScoreElement.textContent = score;
+            gameOverElement.style.display = 'block';
+        }
+
+        // 鼠标/触摸事件监听（切割操作）
+        // 鼠标事件
+        canvas.addEventListener('mousedown', (e) => {
+            if (!gameRunning) return;
+            isMouseDown = true;
+            const rect = canvas.getBoundingClientRect();
+            // 记录切割起始位置
+            window.cutStartX = e.clientX - rect.left;
+            window.cutStartY = e.clientY - rect.top;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!gameRunning || !isMouseDown) return;
+            const rect = canvas.getBoundingClientRect();
+            // 记录切割结束位置
+            const endX = e.clientX - rect.left;
+            const endY = e.clientY - rect.top;
+            
+            // 添加切割轨迹
+            cuts.push({
+                startX: window.cutStartX,
+                startY: window.cutStartY,
+                endX, endY,
+                alpha: 1
+            });
+            
+            // 检测是否切割到水果
+            checkCut(window.cutStartX, window.cutStartY, endX, endY);
+            
+            // 更新起始位置（连续切割）
+            window.cutStartX = endX;
+            window.cutStartY = endY;
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            isMouseDown = false;
+        });
+
+        // 触摸事件（适配移动端）
+        canvas.addEventListener('touchstart', (e) => {
+            if (!gameRunning) return;
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            window.cutStartX = e.touches[0].clientX - rect.left;
+            window.cutStartY = e.touches[0].clientY - rect.top;
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (!gameRunning) return;
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const endX = e.touches[0].clientX - rect.left;
+            const endY = e.touches[0].clientY - rect.top;
+            
+            cuts.push({
+                startX: window.cutStartX,
+                startY: window.cutStartY,
+                endX, endY,
+                alpha: 1
+            });
+            
+            checkCut(window.cutStartX, window.cutStartY, endX, endY);
+            
+            window.cutStartX = endX;
+            window.cutStartY = endY;
+        });
+
+        // 空格键重新开始
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && !gameRunning) {
+                initGame();
+            }
+        });
+
+        // 页面加载完成初始化游戏
+        window.addEventListener('load', initGame);
+    </script>
+</body>
+</html>
